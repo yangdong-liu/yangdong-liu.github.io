@@ -2,7 +2,7 @@
 import assert from "node:assert/strict";
 import { readFileSync, readdirSync } from "node:fs";
 import { shuffledFavorites, customArt } from "../spotlight.js";
-import { buildLibrary, key, intersect, search } from "../library.js";
+import { buildLibrary, key, intersect, search, newEdition, trailFor } from "../library.js";
 
 const root = new URL("../", import.meta.url);
 const read = (name) => JSON.parse(readFileSync(new URL("data/" + name + ".json", root), "utf8"));
@@ -84,3 +84,38 @@ console.log(
   reel.filter((f) => art[key(f)] !== undefined || customArt[key(f)]).length,
   "widescreen banners."
 );
+
+// A newly assigned fifth star goes straight into the reel even without wide
+// artwork. The film must simultaneously disappear from recommendations.
+const addition = db.unseen.find((f) => f.douban);
+if (addition) {
+  const incoming = { ...addition, date: "2099-01-01", stars: 5 };
+  const next = buildLibrary({ ...snapshot, films: [incoming, ...snapshot.films] }, catalog);
+  assert(shuffledFavorites(next.watched).some((f) => key(f) === key(incoming)));
+  assert(!next.unseen.some((f) => key(f) === key(incoming)));
+}
+assert(!db.lists.some((l) => ["douban", "imdb"].includes(l.id)));
+for (const f of db.unseen) assert(f.explanation);
+let history = [];
+for (let i = 0; i < 10 && db.unseen.length >= 108; i++) {
+  const order = newEdition(db.unseen, history, [], () => 0.5);
+  assert.equal(new Set(order.map(key)).size, db.unseen.length);
+  const ids = order.slice(0, 12).map(key);
+  assert(ids.every((id) => !history.includes(id) && !watched.has(id)));
+  history = [...ids, ...history].slice(0, 96);
+}
+const seed = favorites[0];
+if (seed) assert(trailFor(seed, db.unseen).every((f) => !watched.has(key(f)) && f.reason));
+const synthetic = (id, artist, stars) => ({ douban: String(id), date: "2024-01-01", stars, director: artist });
+const rerank = (a, b) =>
+  buildLibrary(
+    { films: [synthetic(1, "A", a), synthetic(2, "B", b)] },
+    {
+      films: ["A", "B"].map((director, i) => ({ douban: String(i + 3), director, lists: { poll: 1 } })),
+      lists: [{ id: "poll", name: "Test" }],
+    }
+  ).unseen.map((f) => f.score);
+const [a, b] = rerank(5, 2),
+  [c, d] = rerank(2, 5);
+assert(a > b && c < d);
+console.log("Rating reversal, recommendation rotation and new favorites passed.");

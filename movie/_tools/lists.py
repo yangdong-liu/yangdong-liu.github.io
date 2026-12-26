@@ -5,11 +5,13 @@
 
 lists_sources.json identifies the editions, source pages and expected totals.
 Edit lists.tsv to update an edition. Each row is a distinct IMDb title. The
-on_* cells hold published ranks (ties included) or award ceremony years. A blank
+on_* cells hold published ranks (ties included), annual selection years, or
+the source order for a ballot explicitly marked unranked. A blank
 means no membership. Keep the date and expected size in sync with the new source.
 The cover column stores Douban's image hostname number and photo number.
 
 Film identification and catalog data used for this edition:
+  https://www.bfi.org.uk/sight-and-sound/greatest-films-all-time/all-voters
   https://huggingface.co/datasets/YUEMING2/douban_movie_info
   https://www.wikidata.org/ (P345, P4529, P4947, P57, P495, P136)
   https://grouplens.org/datasets/movielens/32m/ (name/year disambiguation)
@@ -85,22 +87,33 @@ def build():
         values = sorted(f["lists"][key] for f in films if key in f["lists"])
         if not values or len(values) != source["size"]:
             raise ValueError(f"Unexpected {key} total {len(values)}")
-        if source["ranked"]:
-            # The Golden Horse poll grouped two separately catalogued parts at #78.
-            if key == "goldenhorse":
-                values.remove(78)
-            if key not in {"bfict", "bfidir"}:
-                if values != list(range(1, len(values) + 1)):
-                    raise ValueError(f"Missing or repeated rank on {key}")
-            elif values[0] != 1 or any(
+        if source.get("unranked"):
+            if source["ranked"] or values != list(range(1, len(values) + 1)):
+                raise ValueError(f"Invalid ballot order for {key}")
+        elif source["ranked"]:
+            # Collapse one multi-film slot before validating competition ranks.
+            # Both Chinese polls grouped A Chinese Odyssey. BIFF grouped the
+            # Apu trilogy. The individual films remain searchable in the UI.
+            grouped = {"goldenhorse": (78, 2), "hkfa": (19, 2), "busan": (4, 3)}
+            if key in grouped:
+                rank, parts = grouped[key]
+                if values.count(rank) != parts:
+                    raise ValueError(f"Missing part of a series at {key} #{rank}")
+                for _ in range(parts - 1):
+                    values.remove(rank)
+            if values[0] != 1 or any(
                 rank != index and rank != values[index - 2]
                 for index, rank in enumerate(values[1:], 2)
             ):
-                raise ValueError(f"Unexpected rank after a tie on {key}")
+                raise ValueError(f"Missing or invalid rank on {key}")
+            if key not in {"bfict", "bfidir", "busan", "bbccen"} and len(set(values)) != len(values):
+                raise ValueError(f"Unexpected tie on {key}")
         else:
             start, end = map(int, source["edition"].split("–"))
             if values[0] != start or values[-1] != end:
-                raise ValueError(f"Award dates differ from {key} edition")
+                raise ValueError(f"Selection years differ from {key} edition")
+            if key in {"kinema", "nsfc"} and set(values) != set(range(start, end + 1)):
+                raise ValueError(f"Missing annual selection on {key}")
     return {"lists": sources, "films": films}
 
 

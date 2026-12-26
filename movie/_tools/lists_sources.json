@@ -1,22 +1,5 @@
 [
   {
-    "id": "douban",
-    "name": "豆瓣电影 Top 250",
-    "edition": "2026-12-26",
-    "url": "https://movie.douban.com/top250",
-    "ranked": true,
-    "size": 250
-  },
-  {
-    "id": "imdb",
-    "name": "IMDb Top 250",
-    "edition": "2025-08-20",
-    "url": "https://www.imdb.com/chart/top/",
-    "ranked": true,
-    "size": 250,
-    "snapshot": "https://github.com/sharmadhiraj/free-json-datasets/blob/91a366664c5876d032e2b320d634bbec6d2311a4/docs/sports-entertainment/imdb_top_movies.json"
-  },
-  {
     "id": "bfict",
     "name": "视与听 · 影评人",
     "edition": "2022",
@@ -35,6 +18,15 @@
     "note": "前 100 名含并列，共 104 部。"
   },
   {
+    "id": "busan",
+    "name": "釜山亚洲电影百佳",
+    "edition": "2015",
+    "url": "https://en.wikipedia.org/wiki/20th_Busan_International_Film_Festival#Asian_Cinema_100_Ranking",
+    "ranked": true,
+    "note": "73 位电影专业人士投票。含并列共 113 席，第 4 位《阿普三部曲》分三部计。",
+    "size": 115
+  },
+  {
     "id": "goldenhorse",
     "name": "金马影史百大华语电影",
     "edition": "2011",
@@ -43,6 +35,54 @@
     "size": 102,
     "snapshot": "https://zh.wikipedia.org/wiki/影史百大華語電影",
     "note": "共 101 席。《大话西游》上下部同列第 78 位，按豆瓣条目分开计入。"
+  },
+  {
+    "id": "hkfa",
+    "name": "金像奖百佳华语电影",
+    "edition": "2005",
+    "url": "https://zh.wikipedia.org/wiki/最佳華語電影一百部",
+    "ranked": true,
+    "snapshot": "https://ent.sina.com.cn/m/2005-03-15/1434677149.html",
+    "note": "香港电影金像奖邀影人、影评人与学者选出 103 席，第 19 位《大话西游》分两部计。",
+    "size": 104
+  },
+  {
+    "id": "kinema",
+    "name": "电影旬报年度日本电影",
+    "edition": "1946–2025",
+    "url": "https://en.wikipedia.org/wiki/Kinema_Junpo_Award_for_Best_Film_of_the_Year",
+    "ranked": false,
+    "note": "战后历年日本电影十佳第一名，按评选年度列出。",
+    "size": 80
+  },
+  {
+    "id": "cahiers",
+    "name": "电影手册年度第一",
+    "edition": "1951–2026",
+    "url": "https://en.wikipedia.org/wiki/Cahiers_du_Cin%C3%A9ma%27s_Annual_Top_10_Lists",
+    "ranked": false,
+    "note": "取法国《电影手册》年度十佳首位，含并列。无排名的年份略去。《迷雾中的她》按整片计一席，豆瓣链接指向上部。",
+    "size": 67
+  },
+  {
+    "id": "bbccen",
+    "name": "BBC 21 世纪百佳",
+    "edition": "2016",
+    "url": "https://www.bbc.com/culture/article/20160819-the-21st-centurys-100-greatest-films",
+    "ranked": true,
+    "snapshot": "https://zh.wikipedia.org/wiki/英國廣播公司21世紀百大電影",
+    "note": "影评人票选，末位并列三部。",
+    "size": 102
+  },
+  {
+    "id": "bbcff",
+    "name": "BBC 非英语电影百佳",
+    "edition": "2018",
+    "url": "https://www.bbc.com/culture/article/20181029-the-100-greatest-foreign-language-films",
+    "ranked": true,
+    "snapshot": "https://www.slashfilm.com/562029/bbc-polls-critics-releases-100-greatest-foreign-films-list/",
+    "note": "BBC 文化频道邀请各国影评人选出的非英语电影百佳。",
+    "size": 100
   },
   {
     "id": "afi",
@@ -54,13 +94,13 @@
     "snapshot": "https://en.wikipedia.org/wiki/AFI%27s_100_Years...100_Movies_(10th_Anniversary_Edition)"
   },
   {
-    "id": "oscars",
-    "name": "奥斯卡最佳影片",
-    "edition": "1929–2026",
-    "url": "https://en.wikipedia.org/wiki/Academy_Award_for_Best_Picture",
+    "id": "nsfc",
+    "name": "美国国家影评人协会最佳影片",
+    "edition": "1966–2025",
+    "url": "https://en.wikipedia.org/wiki/National_Society_of_Film_Critics_Award_for_Best_Picture",
     "ranked": false,
-    "size": 98,
-    "note": "按颁奖年份统计。1930 年举行两届，1933 年未举行。"
+    "note": "按评选年度统计，1999 年两部并列。",
+    "size": 61
   },
   {
     "id": "cannes",
@@ -87,5 +127,45 @@
     "url": "https://en.wikipedia.org/wiki/Golden_Lion",
     "ranked": false,
     "size": 70
+  },
+  {
+    "id": "tsai",
+    "name": "蔡明亮的十佳",
+    "edition": "2022",
+    "url": "https://www.bfi.org.uk/sight-and-sound/greatest-films-all-time/all-voters/ming-liang-tsai",
+    "ranked": false,
+    "unranked": true,
+    "note": "蔡明亮为《视与听》提交的十佳片单，依原表列出，不分排名。",
+    "size": 10
+  },
+  {
+    "id": "bong",
+    "name": "奉俊昊的十佳",
+    "edition": "2022",
+    "url": "https://www.bfi.org.uk/sight-and-sound/greatest-films-all-time/all-voters/bong-joon-ho",
+    "ranked": false,
+    "unranked": true,
+    "note": "奉俊昊为《视与听》提交的十佳片单，依原表列出，不分排名。",
+    "size": 10
+  },
+  {
+    "id": "weera",
+    "name": "阿彼察邦的十佳",
+    "edition": "2022",
+    "url": "https://www.bfi.org.uk/sight-and-sound/greatest-films-all-time/all-voters/apichatpong-weerasethakul",
+    "ranked": false,
+    "unranked": true,
+    "note": "阿彼察邦为《视与听》提交的十佳片单，依原表列出，不分排名。",
+    "size": 10
+  },
+  {
+    "id": "scorsese",
+    "name": "马丁·斯科塞斯的十佳",
+    "edition": "2022",
+    "url": "https://www.bfi.org.uk/sight-and-sound/greatest-films-all-time/all-voters/martin-scorsese",
+    "ranked": false,
+    "unranked": true,
+    "note": "马丁·斯科塞斯为《视与听》提交的十佳片单，依原表列出，不分排名。",
+    "size": 10
   }
 ]

@@ -8,13 +8,17 @@ python -m http.server 8765 --bind 127.0.0.1
 
 ## 更新观影记录
 
-页面展示手动更新的快照。脚本只读取 [policat 的公开记录](https://movie.douban.com/people/policat/collect)，不需要账号凭据。安装 Python 3、cwebp、Node.js 22 及以下 Python 依赖后，在仓库根目录运行。
+[每日同步任务](https://github.com/yangdong-liu/yangdong-liu.github.io/actions/workflows/movie-sync.yml) 计划在北京时间 07:17 运行。每天核对全部公开分页，包括旧片的评分和短评。通过校验后，只提交有变化的数据和资源，调用 deploy.yml 重新发布。页脚显示数据最后变化日期。云端任务失败时保留上次已发布的数据。任务可能随平台负荷延迟，公开仓库连续 60 天没有活动时会暂停定时任务，可在 Actions 中重新启用。[GitHub 定时任务说明](https://docs.github.com/en/actions/reference/workflows-and-actions/events-that-trigger-workflows#schedule)
+
+需要提前同步时，可在任务页面手动运行。选中 recent_only 可只检查最近记录，无法和旧数据连续匹配时会转为全量。脚本只读取 [policat 的公开记录](https://movie.douban.com/people/policat/collect)，不需要账号凭据。安装 Python 3、cwebp、Node.js 22 及以下 Python 依赖后，在仓库根目录运行。
 
 ```sh
-python -m pip install beautifulsoup4 requests playwright
+python -m pip install beautifulsoup4 requests playwright Pillow
 python -m playwright install chromium
-python movie/_tools/sync.py
-python movie/_tools/posters.py --mobile --lists
+python -m unittest discover -s movie/_tools -p 'test_sync.py'
+python movie/_tools/sync.py --full
+python movie/_tools/posters.py --auto
+python movie/_tools/stills.py --auto
 node movie/_tools/check.mjs
 ```
 
@@ -35,9 +39,17 @@ python movie/_tools/posters.py --lists
 node movie/_tools/check.mjs
 ```
 
-当前榜单均按快照版本显示，IMDb 使用 2025-08-20 快照。豆瓣和榜单通过豆瓣条目编号直接匹配。没有可确认的豆瓣条目时以 IMDb 编号独立展示，避免同名误配。评分偏好按导演、类型、地区和年代统计，单个样本的影响按该组样本数折减。推荐详情列出同导演高分作品或具体入榜名次，排序公式位于 `library.js`。
+18 份专业片单均按注明的版本展示，日常同步仅更新观影记录及相关图片和字形。个人十佳以 unranked 标注，列序只用于还原来源顺序。951 部可用豆瓣编号匹配，另 20 部未能确认对应条目，暂以 IMDb 编号展示，可能无法排除同一部电影的豆瓣记录。bookmarks.json 仅用于还原以往加入想看、现已退出全部片单的电影，不参加榜单统计和推荐。
 
-多榜筛选可用地址记录，如 [豆瓣和 IMDb 共同收录的未看作品](http://127.0.0.1:8765/movie/#lists?list=douban,imdb&min=2&status=unseen)。选择两份或更多榜单时默认取交集，改为「任一收录」可查看并集。
+多榜筛选可用地址保存，例如[《视与听》影评人和导演共同选出的未看影片](https://yangdong-liu.github.io/movie/#lists?list=bfict,bfidir&min=2&status=unseen)。可跨分类选择片单，选两份以上默认显示交集，改成「任一收录」可查看并集。
+
+## 推荐
+
+`library.js` 以用户自己的平均分为基准，结合导演、类型、地区、年代、片单以及地区与类型等组合的评分差异，样本少则降低影响。低分可降低偏好，近期评分权重略高。入榜次数和排名只起辅助作用。点「找相似影片」时还会考虑与指定影片的共同特征。
+
+每次进入或换批都按个人偏好加权抽取，默认一批 12 部。优先展示近期没出现的作品，分散导演、地区、年代，给此前没看过的导演留出位置。当前浏览器只在 localStorage 保存最近 96 个推荐编号和想看清单，筛选范围较窄时可能更早重复。推荐计算及历史评分留在浏览器内，不上传给推荐服务。
+
+用 `node movie/_tools/evaluate.mjs` 复核历史排序。把有个人评分的入榜作品分成八组，逐组隐藏，用剩余记录计算偏好，比较同组评分不同的影片对。排序分数相同各算半次。该测试评估基础排序，不加入每次换批的随机因素，不预测新片命中率。
 
 ## 展示资源
 
