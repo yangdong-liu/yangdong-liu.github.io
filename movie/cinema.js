@@ -558,7 +558,7 @@ function statistics() {
         '<a href="#archive?year=' +
         y +
         '" style="--h:' +
-        (100 * n) / yearlyMax +
+        (70 * n) / yearlyMax +
         '%"><span>' +
         n +
         "</span><i></i>" +

@@ -30,7 +30,6 @@
   --dim: #a4a3a1;
   --line: rgba(255, 255, 255, 0.13);
   --surface: #1a1a1c;
-  --gutter: clamp(26px, 5.45vw, 120px);
   --serif: Song, "Songti SC", "Noto Serif CJK SC", serif;
   --roman: Bodoni, "Times New Roman", serif;
 }
@@ -120,7 +119,9 @@ svg {
   top: 0;
 }
 .wrap {
-  width: min(calc(100% - 2 * var(--gutter)), 1650px);
+  /* Jekyll's CSS minifier splits custom property names inside calc(). */
+  width: 89.1%;
+  max-width: 1650px;
   margin-inline: auto;
 }
 #mast {
@@ -1038,7 +1039,7 @@ footer {
   display: block;
   background: linear-gradient(#edbc72, #92653888);
   border-radius: 4px 4px 0 0;
-  height: calc(var(--h) * 0.7);
+  height: var(--h);
 }
 .stat-row {
   font-size: 14px;
@@ -1349,8 +1350,8 @@ dd {
   }
 }
 @media (max-width: 1140px) {
-  :root {
-    --gutter: 4.4vw;
+  .wrap {
+    width: 91.2%;
   }
   .top nav {
     gap: 28px;
@@ -1503,8 +1504,8 @@ dd {
   }
 }
 @media (max-width: 720px) {
-  :root {
-    --gutter: 5vw;
+  .wrap {
+    width: 90%;
   }
   .top {
     height: 105px;
