@@ -23,7 +23,8 @@ def html(ids, start, *, missing=(), ratings=None, notes=None):
             continue
         rating = (ratings or {}).get(sid, 4)
         note = (notes or {}).get(sid, "短评")
-        rows.append(f"""
+        rows.append(
+            f"""
           <div class="item comment-item">
             <div class="pic"><a href="https://movie.douban.com/subject/{sid}/">
               <img src="https://img3.doubanio.com/view/photo/s_ratio_poster/public/p{sid}.jpg">
@@ -33,7 +34,8 @@ def html(ids, start, *, missing=(), ratings=None, notes=None):
             <span class="rating{rating}-t"></span>
             <span class="date">2026-01-01</span>
             <span class="comment">{note}</span>
-          </div>""")
+          </div>"""
+        )
     link = ""
     if start + sync.PAGE < total:
         link = f'<span class="next"><a href="/people/policat/collect?start={start+sync.PAGE}&sort=time&mode=grid&filter=all&type=all">后页</a></span>'
@@ -86,6 +88,9 @@ class SyncTest(unittest.TestCase):
         self.assertFalse(self.run_sync())
         self.assertEqual(self.get.call_count, 2)
         self.assertEqual(self.dest.read_bytes(), self.before)
+        self.transform = lambda i, s: s.replace(
+            b"img3.doubanio.com", b"img9.doubanio.com"
+        )
         self.assertFalse(self.run_sync(incremental=False))
         self.assertEqual(self.dest.read_bytes(), self.before)
 
@@ -100,6 +105,12 @@ class SyncTest(unittest.TestCase):
         self.assertEqual(films[2]["note"], "重看")
         self.assertEqual(films[3]["note"], "")
         self.assertEqual(films[0]["director"], "导演")
+
+    def test_large_addition_waits_for_full_page_overlap(self):
+        self.ids[:0] = range(80, 60, -1)
+        self.assertTrue(self.run_sync())
+        self.assertEqual(self.get.call_count, 3)
+        self.assertEqual([int(f["douban"]) for f in self.read()["films"]], self.ids)
 
     def test_full_finds_edits_to_old_titles(self):
         self.options = {"ratings": {1: 2}}
@@ -133,7 +144,9 @@ class SyncTest(unittest.TestCase):
 
     def test_short_page_must_be_confirmed(self):
         self.options = {"missing": {55}}
-        self.transform = lambda i, s: html(self.ids, i) if self.get.call_count > 4 else s
+        self.transform = lambda i, s: (
+            html(self.ids, i) if self.get.call_count > 4 else s
+        )
         self.expect_rejected()
 
     def test_unsafe_changes_leave_original_in_place(self):

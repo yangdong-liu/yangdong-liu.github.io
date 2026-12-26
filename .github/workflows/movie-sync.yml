@@ -6,10 +6,10 @@ on:
     - cron: "17 23 * * *"
   workflow_dispatch:
     inputs:
-      full:
+      recent_only:
         type: boolean
         default: false
-        description: Check the complete public collection
+        description: Only check recent entries when the older snapshot still matches
   push:
     branches: [master]
     paths:
@@ -45,12 +45,13 @@ jobs:
           node-version: "22"
       - name: Test the parser and check the public collection
         env:
-          FULL: ${{ inputs.full }}
+          RECENT_ONLY: ${{ inputs.recent_only }}
         run: |
           python -m pip install requests beautifulsoup4 Pillow
           python -m unittest discover -s movie/_tools -p 'test_sync.py'
-          mode=--incremental
-          if [[ "$FULL" == true || "$(date +%u)" == 7 ]]; then mode=--full; fi
+          # Revisit old films as a changed rating need not move them to page 1.
+          mode=--full
+          if [[ "$RECENT_ONLY" == true ]]; then mode=--incremental; fi
           python movie/_tools/sync.py "$mode"
       - name: Check for new covers or five-star artwork
         id: images
@@ -94,7 +95,8 @@ jobs:
             echo "Public collection unchanged."
             # Retry publishing if a previous sync committed but its build failed.
             git fetch --depth 1 origin gh-pages
-            if ! git diff --quiet FETCH_HEAD HEAD -- movie/data/watched.json movie/data/stills.json movie/data/missing.json; then
+            # Jekyll omits final newlines on JSON files.
+            if ! git diff --quiet --ignore-space-at-eol FETCH_HEAD HEAD -- movie/data/{watched,stills,missing}.json; then
               echo "publish=true" >> "$GITHUB_OUTPUT"
             fi
           fi

@@ -1,7 +1,7 @@
 """Refresh the public Douban collection without credentials.
 
-Run --incremental daily and --full weekly to recheck edits outside the first
-two pages. Use a fresh cache per run. --cache can resume an interrupted run.
+Run --full to recheck old ratings, --incremental for a quick recent refresh.
+Use a fresh cache per run. --cache can resume an interrupted run.
 """
 
 import argparse
@@ -47,7 +47,9 @@ def parse_page(src, start, known):
     if not (match and rows and soup.select_one(f'a[href="/people/{USER}/collect"]')):
         raise ValueError(f"Expected the public {USER} collection at offset {start}")
     total = int(match[1])
-    if len(rows) > min(total - start, PAGE) or len(rows) != len(soup.select(".grid-view .item")):
+    if len(rows) > min(total - start, PAGE) or len(rows) != len(
+        soup.select(".grid-view .item")
+    ):
         raise ValueError(f"Inconsistent row count at offset {start}")
     current = soup.select_one(".paginator .thispage")
     if total > PAGE and (
@@ -65,8 +67,11 @@ def parse_page(src, start, known):
         following = urljoin(URL, link["href"])
         query = parse_qs(urlsplit(following).query, keep_blank_values=True)
         if not following.startswith(URL + "?") or query != {
-            "start": [str(start + PAGE)], "sort": ["time"], "mode": ["grid"],
-            "filter": ["all"], "type": ["all"],
+            "start": [str(start + PAGE)],
+            "sort": ["time"],
+            "mode": ["grid"],
+            "filter": ["all"],
+            "type": ["all"],
         }:
             raise ValueError(f"Unexpected next page URL at offset {start}")
     batch = [parse(row) for row in rows]
@@ -94,12 +99,21 @@ def parse(row):
         return elem.get_text(strip=True) if elem else ""
 
     subject = row.select_one(".pic a[href]")
-    link = subject and re.fullmatch(r"https://movie\.douban\.com/subject/([0-9]+)/?", subject["href"])
+    link = subject and re.fullmatch(
+        r"https://movie\.douban\.com/subject/([0-9]+)/?", subject["href"]
+    )
     image = row.select_one(".pic img[src]")
     name, _, original = read(".title em").partition(" / ")
     intro = read(".intro")
     marked = read(".date")
-    if not (link and name and image and image["src"] and intro and re.fullmatch(r"\d{4}-\d\d-\d\d", marked)):
+    if not (
+        link
+        and name
+        and image
+        and image["src"]
+        and intro
+        and re.fullmatch(r"\d{4}-\d\d-\d\d", marked)
+    ):
         raise ValueError("Incomplete film in public Douban collection")
     date.fromisoformat(marked)
     sid = link[1]
@@ -218,7 +232,9 @@ def collect(session, cache, previous, incremental):
         if incremental and previous and url and start >= 2 * PAGE and not sparse:
             merged = join_recent(total, films, previous)
             if merged is not None:
-                print(f"Verified prefix, reusing {len(merged)-len(films)} older entries")
+                print(
+                    f"Verified prefix, reusing {len(merged)-len(films)} older entries"
+                )
                 return total, merged
 
     # Douban includes unavailable entries in its header. If the gap grows,
@@ -250,7 +266,8 @@ def sync(cache, dest, incremental=False):
     with tempfile.TemporaryDirectory(dir=dest.parent) as tmp:
         pending = Path(tmp) / dest.name
         pending.write_text(
-            json.dumps(data, ensure_ascii=False, separators=(",", ":")), encoding="utf-8"
+            json.dumps(data, ensure_ascii=False, separators=(",", ":")),
+            encoding="utf-8",
         )
         pending.replace(dest)
     print(f"{len(films)} public entries, {total-len(films)} unavailable")
@@ -261,7 +278,9 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--cache", type=Path)
     mode = parser.add_mutually_exclusive_group()
-    mode.add_argument("--incremental", action="store_true", help="Check recent records first")
+    mode.add_argument(
+        "--incremental", action="store_true", help="Check recent records first"
+    )
     mode.add_argument("--full", action="store_true", help="Read every page (default)")
     args = parser.parse_args()
     cache = args.cache or Path(tempfile.mkdtemp(prefix="movie-"))

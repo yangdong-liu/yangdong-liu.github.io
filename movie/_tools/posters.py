@@ -47,10 +47,15 @@ KEY = re.compile(r"(?:tt)?[0-9]{1,12}")
 DB = re.compile(r"[0-9]{1,12}")
 IMDB = re.compile(r"tt[0-9]{7,10}")
 ASSETS = re.compile(
-    r"https://(?:images\.metahub\.space/(?:poster/medium|background/large)/tt[0-9]{7,10}/img"
+    r"https://(?:(?:images|live)\.metahub\.space/(?:poster/medium|background/large)/tt[0-9]{7,10}/img"
     r"|image\.tmdb\.org/t/p/original/[A-Za-z0-9]+\.jpg)"
 )
 STOPPED = set()
+# MetaHub's poster for this 2014 miniseries was an unrelated sponsor logo.
+# The official IMDb listing links to this cover instead.
+POSTER_OVERRIDES = {
+    "tt3053694": "https://m.media-amazon.com/images/M/MV5BNzU4Mjg3NjgzN15BMl5BanBnXkFtZTgwMzg0NzY4MzE@._V1_.jpg",
+}
 
 
 def write_bytes(dest, data):
@@ -73,7 +78,7 @@ def image_size(data):
 
 def artwork(url):
     """Fetch a public asset by its validated file name. No account or page data."""
-    if not ASSETS.fullmatch(url):
+    if not ASSETS.fullmatch(url) and url not in POSTER_OVERRIDES.values():
         return b""
     host = urlparse(url).hostname
     if host in STOPPED:
@@ -86,6 +91,11 @@ def artwork(url):
         auth=lambda req: req,
         headers={"User-Agent": "MovieArchive/1.0"},
     ) as r:
+        # A cold MetaHub asset redirects to the live endpoint with an identical path.
+        if host == "images.metahub.space" and r.status_code in (301, 302, 307, 308):
+            live = url.replace("https://images.", "https://live.", 1)
+            if r.headers.get("Location") == live:
+                return artwork(live)
         if r.status_code in (401, 403, 418, 429):
             STOPPED.add(host)
         if r.status_code != 200 or not r.headers.get("Content-Type", "").startswith(
@@ -159,13 +169,17 @@ def needs_browser():
         key = film.get("douban", "")
         if not DB.fullmatch(key):
             continue
-        if film.get("poster") and not (OUT / f"{key}.webp").exists():
+        if not (OUT / f"{key}.webp").exists():
             return True
         if (
             film.get("stars") == 5
             and key not in SPECIAL
             and not (BASE / "art" / "stills" / f"{key}.webp").exists()
         ):
+            return True
+    for film in films("lists"):
+        key = film.get("douban") or film.get("imdb") or ""
+        if KEY.fullmatch(key) and not (OUT / f"{key}.webp").exists():
             return True
     return False
 
@@ -260,6 +274,53 @@ def mobile():
             more.first.click(timeout=5000)
 
 
+def subject_covers(records):
+    """Fill gaps from the movie's own cover link, never an adjacent recommendation."""
+    pending = {
+        row["douban"]
+        for row in records
+        if DB.fullmatch(row.get("douban") or "")
+        and not (OUT / (row["douban"] + ".webp")).exists()
+    }
+    if not pending:
+        return
+    with public_browser() as page:
+        images = {}
+
+        def capture(response):
+            if source_image(
+                response,
+                r"/view/photo/[sm]_ratio_poster/public/p[0-9]+\.(?:jpe?g|webp)",
+            ):
+                images[response.url] = response
+
+        page.on("response", capture)
+        count = 0
+        for key in sorted(pending):
+            images.clear()
+            url = f"https://m.douban.com/movie/subject/{key}/"
+            try:
+                nav = page.goto(url, wait_until="load")
+                if nav and nav.status in (401, 403, 418, 429):
+                    break
+                if (
+                    not nav
+                    or not nav.ok
+                    or page.url.split("?")[0].rstrip("/") != url.rstrip("/")
+                ):
+                    continue
+                covers = page.locator("a.sub-cover img").evaluate_all(
+                    "images=>images.map(i=>i.currentSrc)"
+                )
+                if len(covers) == 1 and covers[0] in images:
+                    count += int(accept_image(key, images[covers[0]].body()))
+            except Exception as exc:
+                print("Public cover unavailable:", type(exc).__name__)
+            finally:
+                time.sleep(1)
+        print(f"Retrieved {count} of {len(pending)} additional public covers.")
+
+
 def collection(cache):
     """Visit only the profile pages still missing covers in the most recent sync."""
     from playwright.sync_api import sync_playwright
@@ -350,11 +411,15 @@ def rankings(source, cache):
 
     def fetch(item):
         imdb, identifier = item
-        saved = cache / f"{imdb}.webp"
+        saved = cache / (f"{imdb}.jpg" if imdb in POSTER_OVERRIDES else f"{imdb}.webp")
         try:
             if saved.is_file():
                 return accept_image(identifier, saved.read_bytes())
-            data = artwork(f"https://images.metahub.space/poster/medium/{imdb}/img")
+            data = artwork(
+                POSTER_OVERRIDES.get(
+                    imdb, f"https://images.metahub.space/poster/medium/{imdb}/img"
+                )
+            )
             if data and accept_image(identifier, data):
                 write_bytes(saved, data)
                 return True
@@ -459,5 +524,10 @@ if __name__ == "__main__":
                 rankings(BASE / "data" / "lists.json", args.cache or Path(tmp))
         if args.supplement:
             supplement(args.supplement)
+        if args.auto:
+            try:
+                subject_covers(films("watched") + films("lists"))
+            except Exception as error:
+                print("Using cover fallbacks:", type(error).__name__)
     finally:
         write_missing()
