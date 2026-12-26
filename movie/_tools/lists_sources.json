@@ -1,0 +1,91 @@
+[
+  {
+    "id": "douban",
+    "name": "豆瓣电影 Top 250",
+    "edition": "2026-12-26",
+    "url": "https://movie.douban.com/top250",
+    "ranked": true,
+    "size": 250
+  },
+  {
+    "id": "imdb",
+    "name": "IMDb Top 250",
+    "edition": "2025-08-20",
+    "url": "https://www.imdb.com/chart/top/",
+    "ranked": true,
+    "size": 250,
+    "snapshot": "https://github.com/sharmadhiraj/free-json-datasets/blob/91a366664c5876d032e2b320d634bbec6d2311a4/docs/sports-entertainment/imdb_top_movies.json"
+  },
+  {
+    "id": "bfict",
+    "name": "视与听 · 影评人",
+    "edition": "2022",
+    "url": "https://www.bfi.org.uk/sight-and-sound/greatest-films-all-time",
+    "ranked": true,
+    "size": 264,
+    "note": "前 250 名含并列，共 264 部。"
+  },
+  {
+    "id": "bfidir",
+    "name": "视与听 · 导演",
+    "edition": "2022",
+    "url": "https://www.bfi.org.uk/sight-and-sound/directors-100-greatest-films-all-time",
+    "ranked": true,
+    "size": 104,
+    "note": "前 100 名含并列，共 104 部。"
+  },
+  {
+    "id": "goldenhorse",
+    "name": "金马影史百大华语电影",
+    "edition": "2011",
+    "url": "https://www.goldenhorse.org.tw/news/detail/94",
+    "ranked": true,
+    "size": 102,
+    "snapshot": "https://zh.wikipedia.org/wiki/影史百大華語電影",
+    "note": "共 101 席。《大话西游》上下部同列第 78 位，按豆瓣条目分开计入。"
+  },
+  {
+    "id": "afi",
+    "name": "AFI 百年百大电影",
+    "edition": "2007",
+    "url": "https://www.afi.com/afis-100-years-100-movies-10th-anniversary-edition/",
+    "ranked": true,
+    "size": 100,
+    "snapshot": "https://en.wikipedia.org/wiki/AFI%27s_100_Years...100_Movies_(10th_Anniversary_Edition)"
+  },
+  {
+    "id": "oscars",
+    "name": "奥斯卡最佳影片",
+    "edition": "1929–2026",
+    "url": "https://en.wikipedia.org/wiki/Academy_Award_for_Best_Picture",
+    "ranked": false,
+    "size": 98,
+    "note": "按颁奖年份统计。1930 年举行两届，1933 年未举行。"
+  },
+  {
+    "id": "cannes",
+    "name": "戛纳金棕榈奖",
+    "edition": "1955–2026",
+    "url": "https://en.wikipedia.org/wiki/Palme_d%27Or",
+    "ranked": false,
+    "size": 79,
+    "note": "含 1964–1974 年间同等最高奖。"
+  },
+  {
+    "id": "goldenbear",
+    "name": "柏林金熊奖",
+    "edition": "1951–2026",
+    "url": "https://en.wikipedia.org/wiki/Golden_Bear",
+    "ranked": false,
+    "size": 88,
+    "note": "含首届分类型颁出的金熊奖和 1978 年西班牙参赛片的集体奖。"
+  },
+  {
+    "id": "lion",
+    "name": "威尼斯金狮奖",
+    "edition": "1949–2026",
+    "url": "https://en.wikipedia.org/wiki/Golden_Lion",
+    "ranked": false,
+    "size": 70
+  }
+]

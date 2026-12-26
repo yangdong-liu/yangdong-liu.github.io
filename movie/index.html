@@ -1,0 +1,75 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+    <meta name="robots" content="noindex, nofollow" />
+    <meta name="referrer" content="no-referrer" />
+    <meta name="theme-color" content="#0e0e0f" />
+    <title>留影室 · policat 的私人电影收藏馆</title>
+    <link rel="icon" href="./mark.svg" type="image/svg+xml" />
+    <link rel="preload" href="./fonts/mashan.woff2" as="font" type="font/woff2" crossorigin />
+    <link rel="stylesheet" href="./cinema.css" />
+    <script type="module" src="./cinema.js"></script>
+  </head>
+  <body>
+    <a class="skip" href="#shelf">跳到影片区</a>
+    <header id="mast">
+      <div class="wrap top">
+        <a class="brand" href="#archive" aria-label="留影室 首页"
+          ><img src="./mark.svg" width="36" height="36" alt="" />留影室</a
+        >
+        <nav aria-label="电影馆">
+          <a href="#archive">我的影库</a>
+          <a href="#lists">榜单交集</a>
+          <a href="#discover">未看推荐</a>
+          <a href="#stats">观影统计</a>
+        </nav>
+        <div class="utilities">
+          <button data-action="search" aria-label="搜索影片、导演或短评" title="搜索  /" data-icon="search"></button>
+          <a href="#saved" title="我的想看" aria-label="我的想看" class="bookmark" data-icon="bookmark"></a>
+          <a
+            class="profile"
+            href="https://www.douban.com/people/policat/"
+            target="_blank"
+            rel="noopener"
+            aria-label="policat 的豆瓣主页"
+          >
+            <img src="./avatar.webp" width="32" height="32" alt="" /><span>policat</span>
+          </a>
+        </div>
+      </div>
+    </header>
+    <main>
+      <section id="feature" aria-label="五星私藏" aria-roledescription="轮播">
+        <div class="backdrops"></div>
+        <div class="wrap stage">
+          <div id="spotlight" aria-live="polite"></div>
+          <div class="pager">
+            <span id="frame"></span>
+            <button data-action="playback" aria-label="暂停自动轮播"></button>
+            <button data-action="previous" aria-label="上一部五星私藏" data-icon="left"></button>
+            <button data-action="next" aria-label="下一部五星私藏" data-icon="right"></button>
+          </div>
+        </div>
+      </section>
+      <div id="shelf" class="wrap" tabindex="-1">
+        <div id="intro"></div>
+        <div id="controls"></div>
+        <div id="results"><p class="loading" role="status">正在整理影库…</p></div>
+        <noscript
+          >请启用 JavaScript 查看观影记录，或<a href="https://movie.douban.com/people/policat/collect">前往豆瓣</a
+          >。</noscript
+        >
+      </div>
+    </main>
+    <footer class="wrap">
+      <span id="sync"></span>
+      <button data-action="about">关于本馆</button>
+      <button data-action="up">回到顶部 <span aria-hidden="true">↑</span></button>
+    </footer>
+    <dialog id="finder" aria-label="搜索全馆"></dialog>
+    <dialog id="detail" aria-label="影片详情"></dialog>
+    <div id="notice" role="status"></div>
+  </body>
+</html>
