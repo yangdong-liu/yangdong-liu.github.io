@@ -58,17 +58,23 @@ on:
       - "!INSTALL.md"
       - "!README.md"
   workflow_dispatch:
+  workflow_call:
 
 permissions:
   contents: write
 
 jobs:
   deploy:
+    # A movie sync and a site edit must not overwrite each other's deployment.
+    concurrency: publish-${{ github.ref }}
     # available images: https://github.com/actions/runner-images#available-images
     runs-on: ubuntu-24.04
     steps:
       - name: Checkout 🛎️
         uses: actions/checkout@v4
+        with:
+          # A called workflow's original event SHA predates the sync commit.
+          ref: ${{ github.event_name == 'pull_request' && github.sha || github.ref }}
       - name: Setup Ruby
         uses: ruby/setup-ruby@v1
         with:

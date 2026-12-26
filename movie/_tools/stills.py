@@ -7,14 +7,16 @@ stills.tsv contains public film identifiers only. Sources for the local mapping:
 - Wikidata public movie identifiers (P4529 / P345)
 - https://m.douban.com/photos/photo/{douban_photo}/
 
-Run: python movie/_tools/stills.py
+Run: python movie/_tools/stills.py  # restore curated stills
+     python movie/_tools/stills.py --auto  # include new favorites and refresh stills.json
 Requires requests, Pillow (for dimensions) and cwebp (for size and encoding).
 For missing Douban stills install playwright and its Chromium browser.
 """
 
 from concurrent.futures import ThreadPoolExecutor
+import argparse
+import json
 import csv
-from io import BytesIO
 from pathlib import Path
 import re
 import subprocess
@@ -22,19 +24,19 @@ import tempfile
 import time
 from urllib.parse import urlparse
 
-from PIL import Image, UnidentifiedImageError
+from PIL import Image
+import posters
 import requests
 
 HERE = Path(__file__).resolve().parent
 OUT = HERE.parent / "art" / "stills"
+FOCUS = HERE.parent / "data" / "stills.json"
 
 
 def encode(data, dest):
-    with Image.open(BytesIO(data)) as picture:
-        w, h = picture.size
-        if w < 900 or h < 370 or not 1.28 < w / h < 3.15:
-            return False
-        picture.verify()
+    w, h = posters.image_size(data)
+    if w < 900 or h < 370 or not 1.28 < w / h < 3.15:
+        return False
     with tempfile.TemporaryDirectory() as work:
         src = Path(work) / "banner"
         target = Path(work) / "scaled.webp"
@@ -54,67 +56,94 @@ def encode(data, dest):
                     str(target),
                 ],
                 check=True,
+                timeout=30,
             )
             if target.stat().st_size <= 210000:
                 break
         if target.stat().st_size < 5000:
             return False
-        dest.write_bytes(target.read_bytes())
+        posters.write_bytes(dest, target.read_bytes())
     return True
 
 
-def douban_stills(catalog):
-    """Display public album links without account credentials."""
+def public_photo(page, film):
+    """Choose a landscape still from a public Douban subject page."""
+    nav = page.goto(f"https://m.douban.com/movie/subject/{film}/", wait_until="load")
+    if (
+        not nav
+        or not nav.ok
+        or urlparse(page.url).path.rstrip("/") != f"/movie/subject/{film}"
+    ):
+        return None
+    thumbnails = page.locator('img[src*="/view/photo/s/public/"]').evaluate_all(
+        "images => images.map(i => [i.closest('a')?.href, i.naturalWidth, i.naturalHeight])"
+    )
+    for url, width, height in thumbnails:
+        link = re.fullmatch(
+            r"https://m\.douban\.com/photos/photo/([0-9]{1,13})/?(?:\?.*)?",
+            url or "",
+        )
+        if link and height and 1.32 <= width / height <= 2.6:
+            return link.group(1)
+    return None
+
+
+def douban_stills(catalog, discover=False):
+    """Only accept the chosen image, after checking the album belongs to the film."""
     pending = [
         r
         for r in catalog
-        if r.get("douban_photo") and not (OUT / (r["douban"] + ".webp")).exists()
+        if (discover or r.get("douban_photo"))
+        and posters.DB.fullmatch(r["douban"])
+        and not (OUT / (r["douban"] + ".webp")).exists()
     ]
     if not pending:
         return
-    from playwright.sync_api import sync_playwright
-
-    with sync_playwright() as playwright:
-        browser = playwright.chromium.launch()
-        page = browser.new_page(**playwright.devices["Pixel 5"])
+    with posters.public_browser() as page:
         pictures = []
 
         def receive(response):
-            u = urlparse(response.url)
-            if (
-                response.ok
-                and (u.hostname or "").endswith(".doubanio.com")
-                and "/view/photo/l/" in u.path
+            if posters.source_image(
+                response, r"/view/photo/l/public/p[0-9]+\.(?:jpe?g|webp)"
             ):
                 pictures.append(response)
 
         page.on("response", receive)
         for row in pending:
-            film, photo = row["douban"], row["douban_photo"]
-            assert film.isdecimal() and photo.isdecimal()
-            pictures.clear()
-            url = f"https://m.douban.com/photos/photo/{photo}/"
-            nav = page.goto(url, wait_until="load")
-            if not nav or not nav.ok:
-                break
-            page.wait_for_timeout(1800)
-            if film not in page.title():
-                continue
-            for response in pictures:
-                if Path(urlparse(response.url).path).stem == "p" + photo:
-                    encode(response.body(), OUT / (film + ".webp"))
+            film = row["douban"]
+            try:
+                photo = row.get("douban_photo") or public_photo(page, film)
+                if not re.fullmatch(r"[0-9]{1,13}", photo or ""):
+                    continue
+                time.sleep(0.8)
+                pictures.clear()
+                nav = page.goto(
+                    f"https://m.douban.com/photos/photo/{photo}/", wait_until="load"
+                )
+                if not nav or not nav.ok:
                     break
-        browser.close()
+                page.wait_for_timeout(900)
+                if "(" + film + ")" not in page.title():
+                    continue
+                for response in pictures:
+                    if Path(urlparse(response.url).path).stem == "p" + photo:
+                        encode(response.body(), OUT / (film + ".webp"))
+                        break
+            except Exception as exc:
+                print("Album unavailable:", type(exc).__name__)
+            finally:
+                time.sleep(0.8)
 
 
 def fetch(row):
     key, imdb = row["douban"], row["imdb"]
-    assert re.fullmatch(r"[0-9]+", key)
+    if not posters.DB.fullmatch(key):
+        return False
     dest = OUT / (key + ".webp")
     if dest.exists():
         return True
     urls = []
-    if re.fullmatch(r"tt[0-9]+", imdb):
+    if posters.IMDB.fullmatch(imdb or ""):
         urls.append(f"https://images.metahub.space/background/large/{imdb}/img")
     artwork = row.get("backdrop", "")
     if re.fullmatch(r"/[A-Za-z0-9]+\.jpg", artwork):
@@ -123,40 +152,89 @@ def fetch(row):
         urls.reverse()
     for url in urls:
         try:
-            r = requests.get(
-                url, timeout=20, headers={"User-Agent": "MovieArchive/1.0"}
-            )
-            if r.status_code in (403, 429):
-                r.raise_for_status()
-            if (
-                r.ok
-                and r.headers.get("Content-Type", "").startswith("image/")
-                and encode(r.content, dest)
-            ):
+            data = posters.artwork(url)
+            if data and encode(data, dest):
                 return True
-            print("No suitable still:", key, r.status_code, flush=True)
         except (
-            requests.ConnectionError,
-            requests.Timeout,
-            UnidentifiedImageError,
+            requests.RequestException,
+            ValueError,
+            OSError,
+            Image.DecompressionBombError,
+            subprocess.SubprocessError,
         ) as exc:
-            print(key, type(exc).__name__, flush=True)
+            print("No suitable still:", type(exc).__name__)
         finally:
             time.sleep(0.4)
     return False
 
 
-if __name__ == "__main__":
-    OUT.mkdir(exist_ok=True, parents=True)
-    with (HERE / "stills.tsv").open() as file:
-        catalog = list(csv.DictReader(file, delimiter="\t"))
-    douban_stills(catalog)
-    saved = 0
+def refresh_positions():
+    """Keep manual focus settings and never advertise a nonexistent still."""
+    old = json.loads(FOCUS.read_text(encoding="utf-8")) if FOCUS.is_file() else {}
+    positions = {}
+    for image in sorted(OUT.glob("*.webp")):
+        key = image.stem
+        if not posters.DB.fullmatch(key):
+            continue
+        value = old.get(key, 50)
+        positions[key] = (
+            value if isinstance(value, (int, float)) and 0 <= value <= 100 else 50
+        )
+    if positions != old or not FOCUS.is_file():
+        posters.write_bytes(
+            FOCUS, (json.dumps(positions, separators=(",", ":")) + "\n").encode()
+        )
+
+
+def restore(catalog, auto=False):
+    # Use exact keys only. Do not infer a match from titles and release years.
+    catalog = {r["douban"]: r for r in catalog if posters.DB.fullmatch(r["douban"])}
+    if auto:
+        ranked = {r.get("douban"): r.get("imdb") for r in posters.films("lists")}
+        keys = {
+            f["douban"]
+            for f in posters.films("watched")
+            if f.get("stars") == 5 and posters.DB.fullmatch(f.get("douban", ""))
+        }
+        keys.difference_update(posters.SPECIAL)
+        catalog = {
+            k: catalog.get(k, {"douban": k, "imdb": ranked.get(k) or ""})
+            for k in sorted(keys)
+        }
+    todo = [r for k, r in catalog.items() if not (OUT / f"{k}.webp").exists()]
+    if not todo:
+        return
+    try:
+        douban_stills(todo)
+    except Exception as error:
+        print("Curated album unavailable:", type(error).__name__)
     with ThreadPoolExecutor(max_workers=3) as pool:
-        for i in range(0, len(catalog), 3):
-            saved += sum(pool.map(fetch, catalog[i : i + 3]))
-            if i % 15 == 12 or i + 3 >= len(catalog):
-                print(
-                    f"{saved} stills stored for {min(i+3,len(catalog))} films",
-                    flush=True,
-                )
+        for i in range(0, len(todo), 3):
+            list(pool.map(fetch, todo[i : i + 3]))
+    if auto:
+        try:
+            douban_stills(todo, discover=True)
+        except Exception as error:
+            print("Using poster fallback:", type(error).__name__)
+    saved = sum((OUT / f"{key}.webp").is_file() for key in catalog)
+    print(
+        f"{saved}/{len(catalog)} stills available, {len(catalog)-saved} using poster fallback."
+    )
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser()
+    parser.add_argument(
+        "--auto",
+        action="store_true",
+        help="Try public artwork for all new five-star entries",
+    )
+    args = parser.parse_args()
+    OUT.mkdir(exist_ok=True, parents=True)
+    with (HERE / "stills.tsv").open(encoding="utf-8") as file:
+        catalog = list(csv.DictReader(file, delimiter="\t"))
+    try:
+        restore(catalog, args.auto)
+    finally:
+        if args.auto:
+            refresh_positions()

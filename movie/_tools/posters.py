@@ -1,12 +1,14 @@
 """Cache thumbnails from Douban's public collection and public ranking sources.
 
+    python posters.py --needs-browser  # yes/no, covers and unillustrated favorites
+    python posters.py --auto  # incrementally fetch missing artwork, no credentials
     python posters.py --mobile
     python posters.py --collection /path/to/sync/cache  # optional desktop fallback
     python posters.py --lists
     python posters.py --supplement /path/to/images.zip
     python posters.py  # update local missing.json only
 
-Install prerequisites: pip install playwright requests beautifulsoup4
+Install prerequisites: pip install playwright requests beautifulsoup4 Pillow
                         playwright install chromium
 Also install cwebp for converting larger public film-list covers.
 Only requests publicly visible material and uses a fresh, signed-out browser.
@@ -14,6 +16,8 @@ Only requests publicly visible material and uses a fresh, signed-out browser.
 
 import argparse
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import contextmanager
+from io import BytesIO
 import json
 from pathlib import Path
 import re
@@ -24,18 +28,159 @@ from urllib.parse import urlparse
 from zipfile import ZipFile
 
 from bs4 import BeautifulSoup
+from PIL import Image
 import requests
 
 BASE = Path(__file__).resolve().parents[1]
 OUT = BASE / "p"
 URL = "https://movie.douban.com/people/policat/collect"
 MOBILE = "https://m.douban.com/people/policat/movie/done"
+SPECIAL = {
+    "1302061": "paris",
+    "2222996": "walking",
+    "1361276": "eight",
+    "35902857": "perfect",
+    "26683290": "name",
+}
+MAX_BYTES = 12 * 1024 * 1024
+KEY = re.compile(r"(?:tt)?[0-9]{1,12}")
+DB = re.compile(r"[0-9]{1,12}")
+IMDB = re.compile(r"tt[0-9]{7,10}")
+ASSETS = re.compile(
+    r"https://(?:images\.metahub\.space/(?:poster/medium|background/large)/tt[0-9]{7,10}/img"
+    r"|image\.tmdb\.org/t/p/original/[A-Za-z0-9]+\.jpg)"
+)
+STOPPED = set()
+
+
+def write_bytes(dest, data):
+    """Validate before replacing. Keep an existing asset intact on failures."""
+    with tempfile.TemporaryDirectory(dir=dest.parent) as tmp:
+        candidate = Path(tmp) / dest.name
+        candidate.write_bytes(data)
+        candidate.replace(dest)
+
+
+def image_size(data):
+    if not 512 <= len(data) <= MAX_BYTES:
+        raise ValueError("Invalid image size")
+    with Image.open(BytesIO(data), formats=("JPEG", "PNG", "WEBP")) as im:
+        if im.width * im.height > 32_000_000 or getattr(im, "n_frames", 1) > 1:
+            raise ValueError("Oversized or animated source")
+        im.load()
+        return im.size
+
+
+def artwork(url):
+    """Fetch a public asset by its validated file name. No account or page data."""
+    if not ASSETS.fullmatch(url):
+        return b""
+    host = urlparse(url).hostname
+    if host in STOPPED:
+        return b""
+    with requests.get(
+        url,
+        timeout=(5, 14),
+        stream=True,
+        allow_redirects=False,
+        auth=lambda req: req,
+        headers={"User-Agent": "MovieArchive/1.0"},
+    ) as r:
+        if r.status_code in (401, 403, 418, 429):
+            STOPPED.add(host)
+        if r.status_code != 200 or not r.headers.get("Content-Type", "").startswith(
+            "image/"
+        ):
+            return b""
+        data = bytearray()
+        for chunk in r.iter_content(65536):
+            if len(data) + len(chunk) > MAX_BYTES:
+                return b""
+            data.extend(chunk)
+        return bytes(data)
+
+
+def source_image(response, pattern):
+    """Accept only the actual, visible Douban CDN response for this image."""
+    u = urlparse(response.url)
+    return (
+        response.status == 200
+        and u.scheme == "https"
+        and re.fullmatch(r"img[0-9]*\.doubanio\.com", u.hostname or "")
+        and re.fullmatch(pattern, u.path)
+        and response.headers.get("content-type", "").startswith("image/")
+        and int(response.headers.get("content-length", "0") or 0) <= MAX_BYTES
+    )
+
+
+@contextmanager
+def public_browser():
+    """Fresh mobile session. Block ads, analytics and outside destinations."""
+    from playwright.sync_api import sync_playwright
+
+    def route_request(route):
+        u = urlparse(route.request.url)
+        host = u.hostname or ""
+        if (
+            u.scheme == "https"
+            and u.port in (None, 443)
+            and host.endswith((".douban.com", ".doubanio.com"))
+            and route.request.resource_type not in ("media", "font", "websocket")
+        ):
+            route.continue_()
+        else:
+            route.abort()
+
+    with sync_playwright() as playwright:
+        browser = playwright.chromium.launch()
+        try:
+            context = browser.new_context(
+                **playwright.devices["Pixel 5"],
+                service_workers="block",
+                accept_downloads=False,
+            )
+            context.route("**/*", route_request)
+            page = context.new_page()
+            page.set_default_timeout(18000)
+            yield page
+        finally:
+            browser.close()
+
+
+def films(name):
+    return json.loads((BASE / "data" / (name + ".json")).read_text(encoding="utf-8"))[
+        "films"
+    ]
+
+
+def needs_browser():
+    """Run before installing Chromium in CI, also accounting for rating changes."""
+    for film in films("watched"):
+        key = film.get("douban", "")
+        if not DB.fullmatch(key):
+            continue
+        if film.get("poster") and not (OUT / f"{key}.webp").exists():
+            return True
+        if (
+            film.get("stars") == 5
+            and key not in SPECIAL
+            and not (BASE / "art" / "stills" / f"{key}.webp").exists()
+        ):
+            return True
+    return False
 
 
 def accept_image(key, data, width=340):
     """Store normal WebP responses as-is, or resize other formats via cwebp."""
-    if not key or not re.fullmatch(r"(tt)?[0-9]+", key) or len(data) < 512:
+    if not key or not KEY.fullmatch(key):
         return False
+    try:
+        w, h = image_size(data)
+    except (ValueError, OSError, Image.DecompressionBombError):
+        return False
+    if w < 150 or h < 200 or not 0.38 <= w / h <= 1.05:
+        return False
+    width = min(width, w)
     if data[:4] != b"RIFF" or data[8:12] != b"WEBP" or len(data) > 65000:
         with tempfile.TemporaryDirectory() as tmp:
             src, dst = Path(tmp) / "original", Path(tmp) / "poster.webp"
@@ -54,19 +199,15 @@ def accept_image(key, data, width=340):
                     str(dst),
                 ],
                 check=True,
+                timeout=30,
             )
             data = dst.read_bytes()
-    out = OUT / f"{key}.webp"
-    pending = out.with_suffix(".tmp")
-    pending.write_bytes(data)
-    pending.replace(out)
+    write_bytes(OUT / f"{key}.webp", data)
     return True
 
 
 def mobile():
     """Follow the visible 'show more' buttons in the public mobile collection."""
-    from playwright.sync_api import sync_playwright
-
     films = json.loads((BASE / "data/watched.json").read_text(encoding="utf-8"))[
         "films"
     ]
@@ -74,21 +215,19 @@ def mobile():
     photos = {
         Path(urlparse(f["poster"]).path).stem: f["douban"]
         for f in films
-        if f.get("poster") and not (OUT / (f["douban"] + ".webp")).exists()
+        if f.get("poster")
+        and DB.fullmatch(f["douban"])
+        and not (OUT / (f["douban"] + ".webp")).exists()
     }
     if not photos:
         return
-    with sync_playwright() as playwright:
-        browser = playwright.chromium.launch()
-        page = browser.new_page(**playwright.devices["Pixel 5"])
+    with public_browser() as page:
         responses = []
 
         def collect_image(response):
-            u = urlparse(response.url)
-            if (
-                (u.hostname or "").endswith(".doubanio.com")
-                and response.ok
-                and "/view/photo/" in u.path
+            if source_image(
+                response,
+                r"/view/photo/[sm]_ratio_poster/public/p[0-9]+\.(?:jpe?g|webp)",
             ):
                 responses.append(response)
 
@@ -97,7 +236,7 @@ def mobile():
         if not nav or not nav.ok:
             raise RuntimeError("Douban did not display the mobile collection.")
         previous = 0
-        while True:
+        for _ in range(len(films) // 20 + 2):
             page.wait_for_timeout(2800)
             total = page.locator('[style*="ratio_poster"]').count()
             for response in responses:
@@ -119,7 +258,6 @@ def mobile():
                 break
             previous = total
             more.first.click(timeout=5000)
-        browser.close()
 
 
 def collection(cache):
@@ -204,7 +342,7 @@ def rankings(source, cache):
     for film in records:
         imdb = film.get("imdb", "")
         identifier = film.get("douban") or imdb
-        if not re.fullmatch("tt[0-9]+", imdb or ""):
+        if not IMDB.fullmatch(imdb or "") or not KEY.fullmatch(identifier or ""):
             continue
         if (OUT / f"{identifier}.webp").exists():
             continue
@@ -213,33 +351,33 @@ def rankings(source, cache):
     def fetch(item):
         imdb, identifier = item
         saved = cache / f"{imdb}.webp"
-        if not saved.exists():
-            try:
-                response = requests.get(
-                    f"https://images.metahub.space/poster/medium/{imdb}/img",
-                    timeout=20,
-                    headers={"User-Agent": "PolicatArchive/1.0"},
-                )
-                if response.status_code in (403, 429):
-                    response.raise_for_status()
-                if not response.ok or not response.headers.get(
-                    "Content-Type", ""
-                ).startswith("image/"):
-                    print("No cover", imdb, response.status_code, flush=True)
-                    return False
-                saved.write_bytes(response.content)
-            except (requests.ConnectionError, requests.Timeout) as exc:
-                print("Unavailable", imdb, exc, flush=True)
-                return False
-            finally:
-                time.sleep(0.5)
-        return accept_image(identifier, saved.read_bytes())
+        try:
+            if saved.is_file():
+                return accept_image(identifier, saved.read_bytes())
+            data = artwork(f"https://images.metahub.space/poster/medium/{imdb}/img")
+            if data and accept_image(identifier, data):
+                write_bytes(saved, data)
+                return True
+        except (
+            requests.RequestException,
+            ValueError,
+            OSError,
+            subprocess.SubprocessError,
+            Image.DecompressionBombError,
+        ):
+            pass
+        finally:
+            time.sleep(0.35)
+        return False
 
     count = 0
     with ThreadPoolExecutor(max_workers=3) as pool:
         for pos in range(0, len(pending), 3):
             batch = pending[pos : pos + 3]
             count += sum(pool.map(fetch, batch))
+            if "images.metahub.space" in STOPPED:
+                print("Image host not available. Keeping existing covers.")
+                break
             i = pos + len(batch)
             if i % 30 == 0 or i == len(pending):
                 print(f"Public lists: {i}/{len(pending)}, {count} stored", flush=True)
@@ -277,7 +415,7 @@ def write_missing():
         raise ValueError("No films found in movie/data")
     missing = sorted(keys - {path.stem for path in OUT.glob("*.webp")})
     dest = BASE / "data" / "missing.json"
-    dest.write_text(json.dumps(missing, separators=(",", ":")) + "\n", encoding="utf-8")
+    write_bytes(dest, (json.dumps(missing, separators=(",", ":")) + "\n").encode())
     print(
         f"Posters: {len(keys)-len(missing)} of {len(keys)} present; {len(missing)} missing."
     )
@@ -285,19 +423,38 @@ def write_missing():
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
+    parser.add_argument(
+        "--needs-browser",
+        action="store_true",
+        help="Print yes/no before installing Playwright",
+    )
+    parser.add_argument(
+        "--auto",
+        action="store_true",
+        help="Refresh missing covers and keep unavailable images as fallbacks",
+    )
     parser.add_argument("--mobile", action="store_true")
     parser.add_argument("--collection", type=Path)
     parser.add_argument("--lists", action="store_true")
     parser.add_argument("--cache", type=Path)
     parser.add_argument("--supplement", type=Path)
     args = parser.parse_args()
+    if args.needs_browser:
+        print("yes" if needs_browser() else "no")
+        raise SystemExit
     OUT.mkdir(exist_ok=True)
     try:
-        if args.mobile:
+        if args.auto:
+            try:
+                mobile()
+            except Exception as error:
+                # Playwright failures and upstream access issues are optional.
+                print("No mobile covers available:", type(error).__name__)
+        elif args.mobile:
             mobile()
         if args.collection:
             collection(args.collection)
-        if args.lists:
+        if args.lists or args.auto:
             with tempfile.TemporaryDirectory() as tmp:
                 rankings(BASE / "data" / "lists.json", args.cache or Path(tmp))
         if args.supplement:

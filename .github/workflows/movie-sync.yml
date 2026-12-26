@@ -1,0 +1,104 @@
+name: Sync public Douban films
+
+on:
+  schedule:
+    # 07:17 in China. GitHub schedules are in UTC.
+    - cron: "17 23 * * *"
+  workflow_dispatch:
+    inputs:
+      full:
+        type: boolean
+        default: false
+        description: Check the complete public collection
+  push:
+    branches: [master]
+    paths:
+      - ".github/workflows/movie-sync.yml"
+      - "movie/_tools/sync.py"
+
+permissions:
+  contents: write
+
+concurrency:
+  group: movie-sync
+  cancel-in-progress: false
+
+jobs:
+  sync:
+    if: github.ref == 'refs/heads/master' && github.repository == 'yangdong-liu/yangdong-liu.github.io'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    env:
+      TZ: Asia/Shanghai
+      PYTHONDONTWRITEBYTECODE: "1"
+    outputs:
+      publish: ${{ steps.save.outputs.publish }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: master
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - name: Test the parser and check the public collection
+        env:
+          FULL: ${{ inputs.full }}
+        run: |
+          python -m pip install requests beautifulsoup4 Pillow
+          python -m unittest discover -s movie/_tools -p 'test_sync.py'
+          mode=--incremental
+          if [[ "$FULL" == true || "$(date +%u)" == 7 ]]; then mode=--full; fi
+          python movie/_tools/sync.py "$mode"
+      - name: Check for new covers or five-star artwork
+        id: images
+        run: |
+          echo "needed=$(python movie/_tools/posters.py --needs-browser)" >> "$GITHUB_OUTPUT"
+          if ! git diff --quiet -- movie/data/watched.json; then echo "titles=true" >> "$GITHUB_OUTPUT"; fi
+      - name: Add missing artwork when available
+        if: steps.images.outputs.needed == 'yes'
+        continue-on-error: true
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y webp
+          python -m pip install playwright
+          python -m playwright install --with-deps chromium
+          python movie/_tools/posters.py --auto
+          python movie/_tools/stills.py --auto
+      - name: Update the title font for newly rated favorites
+        if: steps.images.outputs.titles == 'true'
+        continue-on-error: true
+        run: |
+          python -m pip install fonttools brotli
+          curl -fsSL --max-time 30 https://raw.githubusercontent.com/google/fonts/main/ofl/mashanzheng/MaShanZheng-Regular.ttf -o "$RUNNER_TEMP/ma.ttf"
+          echo "6d2546bb189c732a8ca29af9e22457b152387d158aa459e4ac2ce1e51788b7fb  $RUNNER_TEMP/ma.ttf" | sha256sum --check
+          python movie/_tools/title_font.py "$RUNNER_TEMP/ma.ttf"
+      - name: Validate all data and the slideshow before publishing
+        run: |
+          python movie/_tools/posters.py
+          python movie/_tools/lists.py --check
+          node movie/_tools/check.mjs
+      - name: Commit changed public data only
+        id: save
+        run: |
+          git add -- movie/data/{watched,missing,stills}.json movie/fonts/mashan.woff2 'movie/p/*.webp' 'movie/art/stills/*.webp'
+          if ! git diff --cached --quiet; then
+            git config user.name 'github-actions[bot]'
+            git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+            git commit -m "Sync public film records and artwork"
+            git push origin HEAD:master
+            echo "publish=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "Public collection unchanged."
+            # Retry publishing if a previous sync committed but its build failed.
+            git fetch --depth 1 origin gh-pages
+            if ! git diff --quiet FETCH_HEAD HEAD -- movie/data/watched.json movie/data/stills.json movie/data/missing.json; then
+              echo "publish=true" >> "$GITHUB_OUTPUT"
+            fi
+          fi
+  publish:
+    needs: sync
+    if: needs.sync.outputs.publish == 'true'
+    uses: ./.github/workflows/deploy.yml

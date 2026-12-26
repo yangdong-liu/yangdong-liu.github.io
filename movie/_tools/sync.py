@@ -1,57 +1,81 @@
-"""Refresh the public Douban collection. Writes only complete, unique snapshots."""
+"""Refresh the public Douban collection without credentials.
 
-import argparse, json, re, time, tempfile
+Run --incremental daily and --full weekly to recheck edits outside the first
+two pages. Use a fresh cache per run. --cache can resume an interrupted run.
+"""
+
+import argparse
+import json
+import re
+import tempfile
+import time
+from datetime import date, datetime
 from pathlib import Path
-from datetime import date
+from urllib.parse import parse_qs, urljoin, urlsplit
+from zoneinfo import ZoneInfo
+
 from bs4 import BeautifulSoup
 import requests
 
 BASE = Path(__file__).resolve().parents[1]
 USER = "policat"
 URL = f"https://movie.douban.com/people/{USER}/collect"
+PAGE = 15
 UA = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
 
 
-def get_pages(cache):
-    s = requests.Session()
-    s.headers.update({"User-Agent": UA, "Accept-Language": "zh-CN,zh;q=0.9"})
-    cache.mkdir(exist_ok=True, parents=True)
-    url = URL
-    start = 0
-    while True:
-        page = cache / f"{start}.html"
-        if page.exists():
-            src = page.read_bytes()
-        else:
-            if start:
-                time.sleep(2.5)
-            for i in range(3):
-                try:
-                    resp = s.get(url, timeout=25)
-                    resp.raise_for_status()
-                    src = resp.content
-                    break
-                except (requests.ConnectionError, requests.Timeout):
-                    if i == 2:
-                        raise
-                    time.sleep(6 + i * 10)
-        soup = BeautifulSoup(src, "html.parser", from_encoding="utf-8")
-        title = soup.select_one("h1")
-        rows = soup.select(".grid-view .comment-item")
-        if not title or not rows:
-            raise ValueError(f"Douban did not return records for {url}, stopped")
-        total = int(re.search(r"\((\d+)\)", title.text)[1])
-        if len(rows) != min(total - start, 15):
-            print("visible", start, len(rows), total)
-        if not page.exists():
-            page.write_bytes(src)
-        print(f"{start + len(rows)}/{total}", flush=True)
-        yield total, rows
-        start += 15
-        if start >= total:
-            break
-        url = requests.compat.urljoin(URL, soup.select_one(".next a")["href"])
-        assert url.startswith(URL + "?") and f"start={start}" in url
+def fetch(session, url):
+    """Retry only transport errors, never a login wall, rate limit or redirect."""
+    for attempt in range(3):
+        try:
+            response = session.get(url, timeout=25, allow_redirects=False)
+            response.raise_for_status()
+            if response.status_code != 200:
+                raise ValueError(f"Unexpected Douban status {response.status_code}")
+            return response.content
+        except (requests.ConnectionError, requests.Timeout):
+            if attempt == 2:
+                raise
+            time.sleep(6 + 10 * attempt)
+
+
+def parse_page(src, start, known):
+    soup = BeautifulSoup(src, "html.parser", from_encoding="utf-8")
+    title = soup.select_one("h1")
+    match = title and re.search(r"看过的影视\((\d+)\)", title.get_text(strip=True))
+    rows = soup.select(".grid-view .comment-item")
+    if not (match and rows and soup.select_one(f'a[href="/people/{USER}/collect"]')):
+        raise ValueError(f"Expected the public {USER} collection at offset {start}")
+    total = int(match[1])
+    if len(rows) > min(total - start, PAGE) or len(rows) != len(soup.select(".grid-view .item")):
+        raise ValueError(f"Inconsistent row count at offset {start}")
+    current = soup.select_one(".paginator .thispage")
+    if total > PAGE and (
+        not current
+        or current.get_text(strip=True) != str(start // PAGE + 1)
+        or current.get("data-total-page") != str((total + PAGE - 1) // PAGE)
+    ):
+        raise ValueError(f"Invalid page index at offset {start}")
+
+    link = soup.select_one(".paginator .next a[href]")
+    if bool(link) != (start + PAGE < total):
+        raise ValueError(f"Missing or unexpected next page at offset {start}")
+    following = None
+    if link:
+        following = urljoin(URL, link["href"])
+        query = parse_qs(urlsplit(following).query, keep_blank_values=True)
+        if not following.startswith(URL + "?") or query != {
+            "start": [str(start + PAGE)], "sort": ["time"], "mode": ["grid"],
+            "filter": ["all"], "type": ["all"],
+        }:
+            raise ValueError(f"Unexpected next page URL at offset {start}")
+    batch = [parse(row) for row in rows]
+    for film in batch:
+        # Douban can rotate image CDN hosts without changing the poster.
+        old = known.get(film["douban"])
+        if old and urlsplit(old["poster"]).path == urlsplit(film["poster"]).path:
+            film["poster"] = old["poster"]
+    return total, batch, following
 
 
 # Douban grid summaries separate fields with slashes. Languages and writers
@@ -69,10 +93,17 @@ def parse(row):
         elem = row.select_one(selector)
         return elem.get_text(strip=True) if elem else ""
 
-    sid = row.select_one(".pic a")["href"].rstrip("/").split("/")[-1]
-    assert sid.isdecimal()
+    subject = row.select_one(".pic a[href]")
+    link = subject and re.fullmatch(r"https://movie\.douban\.com/subject/([0-9]+)/?", subject["href"])
+    image = row.select_one(".pic img[src]")
     name, _, original = read(".title em").partition(" / ")
-    parts = [p.strip() for p in read(".intro").split(" / ")]
+    intro = read(".intro")
+    marked = read(".date")
+    if not (link and name and image and image["src"] and intro and re.fullmatch(r"\d{4}-\d\d-\d\d", marked)):
+        raise ValueError("Incomplete film in public Douban collection")
+    date.fromisoformat(marked)
+    sid = link[1]
+    parts = [p.strip() for p in intro.split(" / ")]
     dates = [int(p[:4]) for p in parts if re.match(r"^(?:18|19|20)\d{2}(?:-|\(|$)", p)]
     # The public grid omits release dates for these three titles.
     years = {"11593060": 2002, "1466263": 1922, "1299103": 1984}
@@ -98,7 +129,13 @@ def parse(row):
         if places
         else []
     )
-    score = re.search(r"rating([1-5])-t", str(row))
+    score = row.select_one('span[class*="rating"]')
+    stars = 0
+    if score:
+        rating = re.search(r"\brating([1-5])-t\b", " ".join(score["class"]))
+        if not rating:
+            raise ValueError(f"Unknown rating for {sid}")
+        stars = int(rating[1])
     return dict(
         douban=sid,
         title=name,
@@ -109,39 +146,124 @@ def parse(row):
         genres=genres,
         cast=actors,
         countries=region,
-        stars=int(score[1]) if score else 0,
-        date=read(".date"),
+        stars=stars,
+        date=marked,
         note=read(".comment"),
-        poster=row.select_one(".pic img")["src"],
+        poster=image["src"],
     )
 
 
-def save(pages):
-    first = pages[0][0]
-    assert all(t == first for t, rows in pages), "Collection changed during refresh"
-    films = [parse(row) for _, rows in pages for row in rows]
-    assert len({f["douban"] for f in films}) == len(films)
-    assert all(f["date"] for f in films)
-    assert all(films[i]["date"] >= films[i + 1]["date"] for i in range(len(films) - 1))
-    assert (first + 14) // 15 == len(pages)
-    assert (
-        len(films) >= first * 0.95
-    ), "Too many unavailable entries, check the pages manually"
-    data = dict(user=USER, updated=date.today().isoformat(), total=first, films=films)
-    dest = BASE / "data" / "watched.json"
-    tmp = dest.with_suffix(".tmp")
-    tmp.write_text(
-        json.dumps(data, ensure_ascii=False, separators=(",", ":")), encoding="utf-8"
-    )
-    tmp.replace(dest)
-    print(f"{len(films)} public entries, {first-len(films)} unavailable")
+def join_recent(total, recent, previous):
+    """Only reuse the tail when all old IDs match, after any new entries."""
+    delta = total - previous["total"]
+    old = previous["films"]
+    if delta < 0 or len(recent) - delta < PAGE:
+        return None
+    overlap = len(recent) - delta
+    if [f["douban"] for f in recent[delta:]] != [f["douban"] for f in old[:overlap]]:
+        return None
+    if {f["douban"] for f in recent[:delta]} & {f["douban"] for f in old}:
+        return None
+    return recent + old[overlap:]
+
+
+def validate(total, films, previous):
+    ids = {f["douban"] for f in films}
+    if len(ids) != len(films):
+        raise ValueError("Duplicate film IDs")
+    if any(a["date"] < b["date"] for a, b in zip(films, films[1:])):
+        raise ValueError("Unstable chronological order")
+    if not total * 0.95 <= len(films) <= total:
+        raise ValueError("Unexpected number of unavailable films")
+    if not previous:
+        return
+    old = {f["douban"]: f for f in previous["films"]}
+    # Small removals and corrections are expected. A large loss often means
+    # a partial page, new markup or a change to what logged-out visitors see.
+    if len(old.keys() - ids) > max(1, len(old) // 50):
+        raise ValueError("Too many missing records, review collection manually")
+    for field in ("note", "stars", "director", "year"):
+        lost = sum(
+            1 for f in films if not f[field] and old.get(f["douban"], {}).get(field)
+        )
+        if lost > max(1, len(old) // 100):
+            raise ValueError(f"Unexpected loss of {field} data")
+
+
+def collect(session, cache, previous, incremental):
+    url, total, films = URL, None, []
+    known = {f["douban"]: f for f in previous["films"]} if previous else {}
+    sparse = []
+    start = 0
+    while url:
+        path = cache / f"{start}.html"
+        if path.exists():
+            src = path.read_bytes()
+        else:
+            if start:
+                time.sleep(2.5)
+            src = fetch(session, url)
+        count, batch, following = parse_page(src, start, known)
+        if total is not None and count != total:
+            raise ValueError("Collection changed during refresh")
+        total = count
+        if not path.exists():
+            path.write_bytes(src)
+        if len(batch) != min(total - start, PAGE):
+            sparse.append((start, url, batch))
+        films.extend(batch)
+        start += PAGE
+        url = following
+        print(f"{len(films)} visible / {total} reported", flush=True)
+        if incremental and previous and url and start >= 2 * PAGE and not sparse:
+            merged = join_recent(total, films, previous)
+            if merged is not None:
+                print(f"Verified prefix, reusing {len(merged)-len(films)} older entries")
+                return total, merged
+
+    # Douban includes unavailable entries in its header. If the gap grows,
+    # confirm the shortened pages again before removing any public records.
+    if previous and total - len(films) > previous["total"] - len(previous["films"]):
+        validate(total, films, previous)
+        for offset, source, batch in sparse:
+            time.sleep(2.5)
+            count, again, _ = parse_page(fetch(session, source), offset, known)
+            if count != total or again != batch:
+                raise ValueError("Public page changed during verification")
+    return total, films
+
+
+def sync(cache, dest, incremental=False):
+    previous = json.loads(dest.read_text(encoding="utf-8")) if dest.exists() else None
+    if previous and previous.get("user") != USER:
+        raise ValueError("Unexpected snapshot owner")
+    cache.mkdir(exist_ok=True, parents=True)
+    with requests.Session() as session:
+        session.headers.update({"User-Agent": UA, "Accept-Language": "zh-CN,zh;q=0.9"})
+        total, films = collect(session, cache, previous, incremental)
+    validate(total, films, previous)
+    if previous and previous["total"] == total and previous["films"] == films:
+        print("No changes. Snapshot untouched.")
+        return False
+    today = datetime.now(ZoneInfo("Asia/Shanghai")).date().isoformat()
+    data = dict(user=USER, updated=today, total=total, films=films)
+    with tempfile.TemporaryDirectory(dir=dest.parent) as tmp:
+        pending = Path(tmp) / dest.name
+        pending.write_text(
+            json.dumps(data, ensure_ascii=False, separators=(",", ":")), encoding="utf-8"
+        )
+        pending.replace(dest)
+    print(f"{len(films)} public entries, {total-len(films)} unavailable")
+    return True
 
 
 if __name__ == "__main__":
-    parser = argparse.ArgumentParser()
+    parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--cache", type=Path)
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--incremental", action="store_true", help="Check recent records first")
+    mode.add_argument("--full", action="store_true", help="Read every page (default)")
     args = parser.parse_args()
     cache = args.cache or Path(tempfile.mkdtemp(prefix="movie-"))
     print(f"Douban cache: {cache}", flush=True)
-    pages = list(get_pages(cache))
-    save(pages)
+    sync(cache, BASE / "data" / "watched.json", args.incremental)
